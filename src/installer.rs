@@ -19,6 +19,16 @@ const INSTALL_TEMPLATE: &str = r##"set -e
 HOOK_PATH="$HOME/.config/zellij/plugins/zellaude-hook.sh"
 SETTINGS="$HOME/.claude/settings.json"
 
+# Only auto-install when the user has previously authorized hook installation
+# by running install.sh / install-hooks.sh (which creates $HOOK_PATH). This
+# prevents the plugin from silently modifying the user's Claude Code config
+# the first time the .wasm is loaded. Subsequent runs keep the hook script
+# in sync with the plugin version.
+if [ ! -f "$HOOK_PATH" ]; then
+  echo "not_authorized"
+  exit 0
+fi
+
 # Check if already current
 if grep -qF '__VERSION_TAG__' "$HOOK_PATH" 2>/dev/null; then
   if [ -f "$SETTINGS" ] && grep -qF "$HOOK_PATH" "$SETTINGS" 2>/dev/null; then

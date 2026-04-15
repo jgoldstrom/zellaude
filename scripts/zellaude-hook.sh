@@ -100,28 +100,47 @@ if [ "$HOOK_EVENT" = "PermissionRequest" ]; then
     TITLE="⚠ Claude Code"
     MESSAGE="Permission requested${TOOL_SUFFIX}"
 
-    # Rate-limit: one notification per pane per 10 seconds
-    LOCK="/tmp/zellaude-notify-${ZELLIJ_PANE_ID}"
+    # Rate-limit: one notification per pane per 10 seconds.
+    # Use a per-user runtime dir rather than world-writable /tmp to avoid
+    # symlink-attack and DoS risks from other users on shared hosts.
+    LOCK_DIR="${XDG_RUNTIME_DIR:-$HOME/.cache/zellaude}"
+    mkdir -p "$LOCK_DIR" 2>/dev/null || true
+    LOCK="$LOCK_DIR/zellaude-notify-${ZELLIJ_PANE_ID}"
     NOW=$(date +%s)
     LAST=0
     [ -f "$LOCK" ] && LAST=$(cat "$LOCK" 2>/dev/null)
     if [ $((NOW - LAST)) -ge 10 ]; then
       echo "$NOW" > "$LOCK"
 
-      # Click callback: activate terminal + focus the pane
+      # Click callback: activate terminal + focus the pane.
+      # Shell-quote interpolated values so a session name or TERM_PROGRAM
+      # containing quotes/metacharacters cannot inject commands when the
+      # callback is later evaluated by terminal-notifier's -execute.
       ZELLIJ_BIN=$(command -v zellij)
-      FOCUS_CMD="${ZELLIJ_BIN} -s '${ZELLIJ_SESSION_NAME}' pipe --name zellaude:focus -- ${ZELLIJ_PANE_ID}"
+      ZELLIJ_BIN_Q=$(printf '%q' "$ZELLIJ_BIN")
+      SESSION_Q=$(printf '%q' "$ZELLIJ_SESSION_NAME")
+      PANE_Q=$(printf '%q' "$ZELLIJ_PANE_ID")
+      FOCUS_CMD="$ZELLIJ_BIN_Q -s $SESSION_Q pipe --name zellaude:focus -- $PANE_Q"
 
       case "$(uname)" in
         Darwin)
-          [ -n "${TERM_PROGRAM:-}" ] && FOCUS_CMD="open -a '${TERM_PROGRAM}' && ${FOCUS_CMD}"
+          if [ -n "${TERM_PROGRAM:-}" ]; then
+            TERM_Q=$(printf '%q' "$TERM_PROGRAM")
+            FOCUS_CMD="open -a $TERM_Q && ${FOCUS_CMD}"
+          fi
           if command -v terminal-notifier >/dev/null 2>&1; then
             terminal-notifier \
               -title "$TITLE" \
               -message "$MESSAGE" \
               -execute "$FOCUS_CMD" &
           else
-            osascript -e "display notification \"$MESSAGE\" with title \"$TITLE\"" &
+            # Pass strings as argv so that quotes/backslashes in the
+            # message cannot break out of the AppleScript literal.
+            osascript \
+              -e 'on run argv
+                    display notification (item 1 of argv) with title (item 2 of argv)
+                  end run' \
+              -- "$MESSAGE" "$TITLE" &
           fi
           ;;
         Linux)
